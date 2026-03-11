@@ -1016,9 +1016,9 @@ def train_from_config(config: ExperimentConfig) -> dict[str, Any]:
         y_validation=prepared.split.y_validation,
         validation_sample_weight=prepared.split.w_validation,
     )
-    LOGGER.info("Saving trained model artifact.")
     evaluation_metrics = None
     if is_primary:
+        LOGGER.info("Saving trained model artifact.")
         model.save(
             output_dir / "model",
             extra_metadata={

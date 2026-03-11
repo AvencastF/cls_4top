@@ -397,12 +397,7 @@ class EvenetClassifierModel(BaseClassifierModel):
         predict_fn = getattr(self.estimator, "predict", None)
         if predict_fn is None:
             raise AttributeError("Loaded EveNet classifier does not expose a predict method.")
-        prediction = _call_with_supported_kwargs(
-            predict_fn,
-            features=features,
-            eval_features=features,
-            batch_size=batch_size,
-        )
+        prediction = predict_fn(features, batch_size=batch_size)
         if isinstance(prediction, torch.Tensor):
             prediction_array = prediction.detach().cpu().numpy()
         else:
