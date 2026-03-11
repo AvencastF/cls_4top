@@ -54,6 +54,14 @@ def _ddp_env_present() -> bool:
     return int(os.environ.get("WORLD_SIZE", "1")) > 1
 
 
+def _env_rank() -> int:
+    return int(os.environ.get("RANK", "0"))
+
+
+def _is_primary_process() -> bool:
+    return _env_rank() == 0
+
+
 def _visible_cuda_device_count() -> int:
     try:
         import torch
@@ -111,11 +119,15 @@ def main() -> None:
     _maybe_launch_same_node_evenet_ddp(args, config)
 
     if args.command == "make-dataset":
+        if _ddp_env_present() and not _is_primary_process():
+            return
         prepared = prepare_training_data(config, include_model_inputs=False)
         write_dataset_summary(config.run.output_dir / "dataset", prepared.summary)
         return
 
     if args.command == "plot-inputs":
+        if _ddp_env_present() and not _is_primary_process():
+            return
         prepared = prepare_training_data(config, include_model_inputs=True)
         write_input_dqm(prepared, config.run.output_dir, config)
         return
@@ -125,6 +137,8 @@ def main() -> None:
         return
 
     if args.command == "evaluate":
+        if _ddp_env_present() and not _is_primary_process():
+            return
         model_dir = Path(args.model_dir).resolve() if args.model_dir else config.run.output_dir / "model"
         prepared = prepare_training_data(config, include_model_inputs=True)
         model = load_model(model_dir)

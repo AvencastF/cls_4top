@@ -164,6 +164,7 @@ def _backend_feature_names(config: ExperimentConfig) -> Any:
         return resolve_evenet_input_spec(config.model.params).feature_names
     return list(config.dataset.features)
 
+
 def _env_rank() -> int:
     return int(os.environ.get("RANK", "0"))
 

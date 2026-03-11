@@ -297,6 +297,7 @@ class EvenetClassifierModel(BaseClassifierModel):
             "callbacks": self.params.get("callbacks", []),
             "use_wandb": bool(self.params.get("use_wandb", False)),
             "wandb": self.params.get("wandb"),
+            "debug": self.params.get("debug", False),
         }
         return kwargs
 
@@ -387,7 +388,7 @@ class EvenetClassifierModel(BaseClassifierModel):
         if self.estimator is None:
             self.estimator = self._load_classifier_from_checkpoint()
         features = self._to_tensor_batch(X)
-        batch_size = int(self.params.get("predict_batch_size", self.params.get("batch_size", 512) * 8))
+        batch_size = int(self.params.get("predict_batch_size", self.params.get("batch_size", 512) * 1))
         LOGGER.info(
             "Running EveNet prediction: x=%s, globals=%s, batch_size=%d",
             tuple(features["x"].shape),
