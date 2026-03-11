@@ -1,0 +1,9 @@
+uproot>=5.0
+awkward>=2.0
+numpy>=1.26
+pandas>=2.0
+scikit-learn>=1.4
+xgboost>=2.0
+matplotlib>=3.8
+PyYAML>=6.0
+

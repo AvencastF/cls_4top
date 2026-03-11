@@ -1,93 +1,141 @@
 # hww_classification
 
+Compact HWW multiclass training repository for ROOT ntuples.
 
+Current default task:
 
-## Getting started
+- `ggF_HWW` vs `VBF_HWW` vs `Bkg`
 
-To make it easy for you to get started with GitLab, here's a list of recommended next steps.
+User-facing files:
 
-Already a pro? Just edit this README.md and make it your own. Want to make it easy? [Use the template at the bottom](#editing-this-readme)!
+- [config.yaml](/Users/avencastmini/PycharmProjects/hww_classification/config.yaml)
+- [main.py](/Users/avencastmini/PycharmProjects/hww_classification/main.py)
+- [requirements.txt](/Users/avencastmini/PycharmProjects/hww_classification/requirements.txt)
 
-## Add your files
+Core code is under [src](/Users/avencastmini/PycharmProjects/hww_classification/src):
 
-* [Create](https://docs.gitlab.com/ee/user/project/repository/web_editor.html#create-a-file) or [upload](https://docs.gitlab.com/ee/user/project/repository/web_editor.html#upload-a-file) files
-* [Add files using the command line](https://docs.gitlab.com/topics/git/add_files/#add-files-to-a-git-repository) or push an existing Git repository with the following command:
+- `root_io/`: ROOT discovery, filename parsing, tree reading
+- `data/`: labels, selections, weights, preprocessing, splitting
+- `models/`: model interface and XGBoost backend
+- `plotting/`: input DQM, score, and ROC plots
+- `evaluation/`: metrics
+- `train/`: training and evaluation orchestration
 
+## Install
+
+```bash
+python -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
 ```
-cd existing_repo
-git remote add origin https://gitlab.cern.ch/yulei/hww_classification.git
-git branch -M master
-git push -uf origin master
+
+No package installation is required.
+
+## Data
+
+Expected input directory:
+
+```text
+data/
 ```
 
-## Integrate with your tools
+The default tree name is `reco`. Files matching the configured `Data_*` pattern are ignored; the current workflow expects labelled MC files only.
+Relative paths in [config.yaml](/Users/avencastmini/PycharmProjects/hww_classification/config.yaml) are resolved from the current working directory where you launch the command.
 
-* [Set up project integrations](https://gitlab.cern.ch/yulei/hww_classification/-/settings/integrations)
+## Commands
 
-## Collaborate with your team
+```bash
+python main.py make-dataset
+python main.py plot-inputs
+python main.py train
+python main.py evaluate
+```
 
-* [Invite team members and collaborators](https://docs.gitlab.com/ee/user/project/members/)
-* [Create a new merge request](https://docs.gitlab.com/ee/user/project/merge_requests/creating_merge_requests.html)
-* [Automatically close issues from merge requests](https://docs.gitlab.com/ee/user/project/issues/managing_issues.html#closing-issues-automatically)
-* [Enable merge request approvals](https://docs.gitlab.com/ee/user/project/merge_requests/approvals/)
-* [Set auto-merge](https://docs.gitlab.com/user/project/merge_requests/auto_merge/)
+Optional arguments:
 
-## Test and Deploy
+```bash
+python main.py train --config path/to/config.yaml
+python main.py evaluate --config path/to/config.yaml --model-dir path/to/model
+```
 
-Use the built-in continuous integration in GitLab.
+With the default config, run from [workspace](/Users/avencastmini/PycharmProjects/hww_classification/workspace) if you want inputs under `data/` and outputs under `outputs/` inside that directory.
 
-* [Get started with GitLab CI/CD](https://docs.gitlab.com/ee/ci/quick_start/)
-* [Analyze your code for known vulnerabilities with Static Application Security Testing (SAST)](https://docs.gitlab.com/ee/user/application_security/sast/)
-* [Deploy to Kubernetes, Amazon EC2, or Amazon ECS using Auto Deploy](https://docs.gitlab.com/ee/topics/autodevops/requirements.html)
-* [Use pull-based deployments for improved Kubernetes management](https://docs.gitlab.com/ee/user/clusters/agent/)
-* [Set up protected environments](https://docs.gitlab.com/ee/ci/environments/protected_environments.html)
+## Config
 
-***
+Everything is in [config.yaml](/Users/avencastmini/PycharmProjects/hww_classification/config.yaml):
 
-# Editing this README
+- input directory and tree
+- feature list
+- training and evaluation selections
+- filename parsing and sample-to-class mapping
+- weights
+- split settings
+- preprocessing
+- XGBoost hyperparameters
+- XGBoost fit logging
+- plotting
+- output directory
 
-When you're ready to make this README your own, just edit this file and use the handy template below (or feel free to structure it however you want - this is just a starting point!). Thanks to [makeareadme.com](https://www.makeareadme.com/) for this template.
+Default class definition:
 
-## Suggestions for a good README
+- `ggF`
+- `VBF`
+- `Bkg`
 
-Every project is different, so consider which of these sections apply to yours. The sections used in the template are suggestions for most open source projects. Also keep in mind that while a README can be too long and detailed, too long is better than too short. If you think your README is too long, consider utilizing another form of documentation rather than cutting out information.
+Alternative finer backgrounds are already defined in the same file:
 
-## Name
-Choose a self-explaining name for your project.
+```yaml
+dataset:
+  metadata:
+    active_class_definition: fine_bkg
+```
 
-## Description
-Let people know what your project can do specifically. Provide context and add a link to any reference visitors might be unfamiliar with. A list of Features or a Background subsection can also be added here. If there are alternatives to your project, this is a good place to list differentiating factors.
+Selections use pandas-query-style expressions, for example:
 
-## Badges
-On some READMEs, you may see small images that convey metadata, such as whether or not all the tests are passing for the project. You can use Shields to add some to your README. Many services also have instructions for adding a badge.
+```yaml
+dataset:
+  training_selection: "nJets_NOSYS >= 2"
+  evaluation_selections:
+    vbf_like: "nJets_NOSYS >= 2 and mjj_GeV_NOSYS > 400 and nBJets_90_NOSYS == 0"
+```
 
-## Visuals
-Depending on what you are making, it can be a good idea to include screenshots or even a video (you'll frequently see GIFs rather than actual videos). Tools like ttygif can help, but check out Asciinema for a more sophisticated method.
+Weights are built from `weight_total_NOSYS` plus optional per-sample, per-class, and training-only class-balance factors. The base-weight handling is configured with `weights.mode`:
 
-## Installation
-Within a particular ecosystem, there may be a common way of installing things, such as using Yarn, NuGet, or Homebrew. However, consider the possibility that whoever is reading your README is a novice and would like more guidance. Listing specific steps helps remove ambiguity and gets people to using your project as quickly as possible. If it only runs in a specific context like a particular programming language version or operating system or has dependencies that have to be installed manually, also add a Requirements subsection.
+- `raw`: keep the original sign
+- `abs`: use `abs(weight_total_NOSYS)`
+- `zero_negative`: set negative weights to `0`
 
-## Usage
-Use examples liberally, and show the expected output if you can. It's helpful to have inline the smallest example of usage that you can demonstrate, while providing links to more sophisticated examples if they are too long to reasonably include in the README.
+`zero_negative` is the safe default for XGBoost training. Training features use scalar branches only; `eventNumber` and vector branches are excluded by default.
 
-## Support
-Tell people where they can go to for help. It can be any combination of an issue tracker, a chat room, an email address, etc.
+Training-only class balancing is controlled by `weights.training.class_balance_mode`:
 
-## Roadmap
-If you have ideas for releases in the future, it is a good idea to list them in the README.
+- `none`: keep the configured `training_weight` as-is
+- `equal`: scale each class to the class with the largest pre-balance training-weight sum
+- `effective`: use effective-number class weights computed from the training event counts per class
 
-## Contributing
-State if you are open to contributions and what your requirements are for accepting them.
+This balancing is computed from the training split only. `equal` uses the pre-balance `training_weight` sums per class as the reference; `effective` uses the training event counts per class. The dataset summary stores the mode, reference basis, reference values by class, per-class multipliers, and training-weight sums before and after balancing.
+The saved metrics and model metadata also include explicit `training_weights` and `class_balance` sections so you can inspect the effective balanced factor for each class.
 
-For people who want to make changes to your project, it's helpful to have some documentation on how to get started. Perhaps there is a script that they should run or some environment variables that they need to set. Make these steps explicit. These instructions could also be useful to your future self.
+## Outputs
 
-You can also document commands to lint the code or run tests. These steps help to ensure high code quality and reduce the likelihood that the changes inadvertently break something. Having instructions for running tests is especially helpful if it requires external setup, such as starting a Selenium server for testing in a browser.
+Default output directory:
 
-## Authors and acknowledgment
-Show your appreciation to those who have contributed to the project.
+```text
+outputs/hww_ggf_vbf_bkg_xgboost/
+```
 
-## License
-For open source projects, say how it is licensed.
+Saved artifacts include:
 
-## Project status
-If you have run out of energy or time for your project, put a note at the top of the README saying that development has slowed down or stopped completely. Someone may choose to fork your project or volunteer to step in as a maintainer or owner, allowing your project to keep going. You can also make an explicit request for maintainers.
+- config snapshots
+- dataset summaries
+- input DQM plots
+- saved model and metadata
+- training-region score plots
+- training-region ROC plots with train solid and validation dashed
+- training-region weighted confusion matrices
+- per-evaluation-region score, ROC, and confusion plots
+- metrics in JSON and YAML
+
+## Extending
+
+To add another backend, implement the interface in [src/models/base.py](/Users/avencastmini/PycharmProjects/hww_classification/src/models/base.py) and register it in [src/models/__init__.py](/Users/avencastmini/PycharmProjects/hww_classification/src/models/__init__.py).
