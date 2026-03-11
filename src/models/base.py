@@ -6,34 +6,32 @@ from abc import ABC, abstractmethod
 from pathlib import Path
 from typing import Any
 
-import numpy as np
-
 
 class BaseClassifierModel(ABC):
     """Common interface for classifier backends."""
 
     backend: str
-    feature_names: list[str]
+    feature_names: Any
     class_names: list[str]
 
     @abstractmethod
     def fit(
         self,
-        X_train: np.ndarray,
-        y_train: np.ndarray,
-        sample_weight: np.ndarray | None = None,
-        X_validation: np.ndarray | None = None,
-        y_validation: np.ndarray | None = None,
-        validation_sample_weight: np.ndarray | None = None,
+        X_train: Any,
+        y_train: Any,
+        sample_weight: Any = None,
+        X_validation: Any = None,
+        y_validation: Any = None,
+        validation_sample_weight: Any = None,
     ) -> dict[str, Any]:
         """Fit the model and return fit metadata."""
 
     @abstractmethod
-    def predict(self, X: np.ndarray) -> np.ndarray:
+    def predict(self, X: Any) -> Any:
         """Predict class ids."""
 
     @abstractmethod
-    def predict_proba(self, X: np.ndarray) -> np.ndarray:
+    def predict_proba(self, X: Any) -> Any:
         """Predict class probabilities."""
 
     @abstractmethod
@@ -44,4 +42,3 @@ class BaseClassifierModel(ABC):
     @abstractmethod
     def load(cls, model_dir: Path) -> "BaseClassifierModel":
         """Load a persisted model artifact."""
-

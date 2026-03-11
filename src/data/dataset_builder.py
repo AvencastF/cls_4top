@@ -63,10 +63,18 @@ def _selection_branches(config: ExperimentConfig) -> list[str]:
     return sorted(required)
 
 
+def _backend_required_branches(config: ExperimentConfig) -> list[str]:
+    if config.model.backend.lower() != "evenet":
+        return []
+    from src.data.evenet_features import required_evenet_branches
+
+    return required_evenet_branches(config.model.params)
+
+
 def build_dataset_collection(config: ExperimentConfig) -> DatasetCollection:
     """Read ROOT files, assign metadata, and build selected dataframes."""
     features = list(config.dataset.features)
-    required_branches = _unique_preserving_order(features + _selection_branches(config))
+    required_branches = _unique_preserving_order(features + _selection_branches(config) + _backend_required_branches(config))
     file_paths = discover_root_files(config.dataset.root_dir, config.dataset.file_pattern)
     LOGGER.info(
         "Discovered %d ROOT files under %s. Reading %d required branches.",
@@ -84,7 +92,12 @@ def build_dataset_collection(config: ExperimentConfig) -> DatasetCollection:
         if metadata is None:
             continue
         LOGGER.info("Reading %s", path.name)
-        read_result = read_root_file(path, resolved_tree_name, required_branches)
+        read_result = read_root_file(
+            path,
+            resolved_tree_name,
+            required_branches,
+            allow_vector_branches=config.model.backend.lower() == "evenet",
+        )
         resolved_tree_name = read_result.tree_name
         frame = read_result.frame.copy()
         frame["file_path"] = str(path)

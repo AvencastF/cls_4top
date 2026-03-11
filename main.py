@@ -3,13 +3,21 @@
 from __future__ import annotations
 
 import argparse
+import os
 from pathlib import Path
+import sys
 
 from src.config import load_experiment_config
 from src.logging_utils import configure_logging
 from src.models import load_model
-from src.plotting.input_dqm import plot_input_dqm
-from src.train.trainer import evaluate_with_model, prepare_training_data, train_from_config, write_dataset_summary
+from src.train.trainer import (
+    evenet_training_cache_ready,
+    evaluate_with_model,
+    prepare_training_data,
+    train_from_config,
+    write_dataset_summary,
+    write_input_dqm,
+)
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -42,28 +50,74 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _ddp_env_present() -> bool:
+    return int(os.environ.get("WORLD_SIZE", "1")) > 1
+
+
+def _visible_cuda_device_count() -> int:
+    try:
+        import torch
+    except ModuleNotFoundError:
+        return 0
+    if not torch.cuda.is_available():
+        return 0
+    return int(torch.cuda.device_count())
+
+
+def _auto_ddp_enabled(config) -> bool:
+    return bool(config.model.params.get("auto_ddp", True))
+
+
+def _maybe_launch_same_node_evenet_ddp(args, config) -> None:
+    if args.command != "train":
+        return
+    if config.model.backend.lower() != "evenet":
+        return
+    if not _auto_ddp_enabled(config):
+        return
+    if _ddp_env_present():
+        return
+
+    gpu_count = _visible_cuda_device_count()
+    if gpu_count <= 1:
+        return
+    if not bool(config.model.params.get("cache_tensors", False)):
+        return
+
+    if not evenet_training_cache_ready(config):
+        prepare_training_data(config, include_model_inputs=True)
+
+    command = [
+        sys.executable,
+        "-m",
+        "torch.distributed.run",
+        "--standalone",
+        f"--nproc_per_node={gpu_count}",
+        str(Path(__file__).resolve()),
+        *sys.argv[1:],
+    ]
+    print(
+        f"Launching same-node EveNet DDP with {gpu_count} GPUs via torchrun.",
+        file=sys.stderr,
+    )
+    os.execvpe(sys.executable, command, os.environ.copy())
+
+
 def main() -> None:
     parser = build_parser()
     args = parser.parse_args()
     config = load_experiment_config(args.config)
     configure_logging(config.run.logging_level)
+    _maybe_launch_same_node_evenet_ddp(args, config)
 
     if args.command == "make-dataset":
-        prepared = prepare_training_data(config)
+        prepared = prepare_training_data(config, include_model_inputs=False)
         write_dataset_summary(config.run.output_dir / "dataset", prepared.summary)
         return
 
     if args.command == "plot-inputs":
-        prepared = prepare_training_data(config)
-        plot_input_dqm(
-            prepared.split.train_frame,
-            prepared.split.validation_frame,
-            prepared.split.features,
-            prepared.split.class_names,
-            config.run.output_dir / "plots" / "input_dqm",
-            config.plots.input,
-            style=config.plots.style,
-        )
+        prepared = prepare_training_data(config, include_model_inputs=True)
+        write_input_dqm(prepared, config.run.output_dir, config)
         return
 
     if args.command == "train":
@@ -72,7 +126,7 @@ def main() -> None:
 
     if args.command == "evaluate":
         model_dir = Path(args.model_dir).resolve() if args.model_dir else config.run.output_dir / "model"
-        prepared = prepare_training_data(config)
+        prepared = prepare_training_data(config, include_model_inputs=True)
         model = load_model(model_dir)
         evaluate_with_model(model, prepared, config.run.output_dir, config)
         return

@@ -323,7 +323,8 @@ def _build_evaluation_config(raw: ConfigDict) -> EvaluationConfig:
 
 def _validate_config(config: ExperimentConfig) -> ExperimentConfig:
     """Validate the minimal required configuration."""
-    if not config.dataset.features:
+    backend = config.model.backend.lower()
+    if backend == "xgboost" and not config.dataset.features:
         raise ValueError("dataset.features must contain at least one feature.")
     if not config.dataset.metadata.filename_patterns:
         raise ValueError("dataset.metadata.filename_patterns must not be empty.")
@@ -337,6 +338,8 @@ def _validate_config(config: ExperimentConfig) -> ExperimentConfig:
         raise ValueError("weights.mode must be one of: raw, abs, zero_negative.")
     if not 0.0 < config.split.train_fraction < 1.0:
         raise ValueError("split.train_fraction must be between 0 and 1.")
+    if backend not in {"xgboost", "evenet"}:
+        raise ValueError("model.backend must be one of: xgboost, evenet.")
     return config
 
 

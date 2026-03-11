@@ -1,0 +1,146 @@
+run:
+  output_dir: outputs/hww_ggf_vbf_bkg_evenet
+  logging_level: INFO
+
+dataset:
+  root_dir: data
+  tree_name: reco
+  file_pattern: "*.root"
+  features: []
+  training_selection: "nJets_NOSYS >= 3"
+  evaluation_selections:
+    baseline_2j: "nJets_NOSYS >= 3"
+#    vbf_like: "nJets_NOSYS >= 2 and mjj_GeV_NOSYS > 400 and nBJets_90_NOSYS == 0"
+  metadata:
+    skip_unknown_files: false
+    filename_patterns:
+      mc: "^(?P<process>.+?)_(?P<dsid>\\d+)_(?P<campaign>mc\\w+)_(?P<simulation>[^.]+)\\.root$"
+      data: "^(?P<process>Data)_(?P<data_stream>\\d+)_(?P<campaign>\\d{4})_data\\.root$"
+    sample_map_by_process: {}
+    sample_map_by_dsid: {}
+    sample_rules:
+      - sample: ggF_HWW
+        match:
+          process: HWW_ggf
+      - sample: VBF_HWW
+        match:
+          process: HWW_vbf
+      - sample: top
+        match:
+          process:
+            - Ttbar
+            - Wt
+      - sample: diboson
+        match:
+          process:
+            - Diboson_QCD
+            - VGammajets
+      - sample: Zjets
+        match:
+          process:
+            - Zjets
+            - Ztautau
+      - sample: Wjets
+        match:
+          process: Wjets
+    class_definitions:
+      default:
+        ggF:
+          - ggF_HWW
+        VBF:
+          - VBF_HWW
+        Bkg:
+          - top
+          - diboson
+          - Zjets
+          - Wjets
+      fine_bkg:
+        ggF:
+          - ggF_HWW
+        VBF:
+          - VBF_HWW
+        top:
+          - top
+        diboson:
+          - diboson
+        Zjets_Wjets:
+          - Zjets
+          - Wjets
+    active_class_definition: default
+
+weights:
+  branch: weight_total_NOSYS
+  mode: zero_negative
+  evaluation:
+    global_multiplier: 1.0
+    sample_multipliers: {}
+    class_multipliers: {}
+  training:
+    global_multiplier: 1.0
+    sample_multipliers: {}
+    class_multipliers: {}
+    class_balance_mode: equal
+
+split:
+  train_fraction: 0.7
+  shuffle: true
+  stratify: true
+  random_seed: 42
+
+preprocessing:
+  replace_infinite_with_nan: true
+  missing_value_strategy: drop
+  impute_strategy: median
+
+model:
+  backend: evenet
+  artifact_name: best.ckpt
+  params:
+    epochs: 1
+    batch_size: 128
+    learning_rate: 0.001
+    auto_ddp: true
+    cache_tensors: true
+    cache_dir: cache/evenet_inputs
+    early_stop_patience: 10
+    save_top_k: 1
+    monitor_metric: val_loss
+    checkpoint_filename_pattern: "*.ckpt"
+    pretrained: true
+    pretrained_source: hf
+    n_ensemble: 1
+    use_adapter: false
+    use_peft: false
+    use_wandb: false
+    gamma: 0.0
+    # Optional overrides if the ntuple naming changes:
+    # input_branches:
+    #   jets_pt: jets_pt_GeV_NOSYS
+    #   jets_eta: jets_eta_NOSYS
+    #   jets_phi: jets_phi_NOSYS
+    #   jets_energy: jets_E_GeV_NOSYS
+    #   leptons_pt: leps_tight_pt_GeV_NOSYS
+    #   leptons_eta: leps_tight_eta_NOSYS
+    #   leptons_phi: leps_tight_phi_NOSYS
+    #   leptons_energy: leps_tight_E_GeV_NOSYS
+    #   leptons_pdg: leps_tight_pdg_NOSYS
+    #   nbjets: nBJets_90_NOSYS
+    #   njets: nJets_NOSYS
+    #   met: met_tight_significance_NOSYS
+    #   met_phi: null
+
+plots:
+  style: default
+  input:
+    bins: 40
+    density: true
+    range_mode: percentile
+    percentiles: [1.0, 99.0]
+  scores:
+    bins: 40
+    density: true
+
+evaluation:
+  roc_average_modes:
+    - macro
+    - weighted
