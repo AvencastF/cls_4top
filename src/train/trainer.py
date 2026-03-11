@@ -841,6 +841,19 @@ def evaluate_with_model(
     config: ExperimentConfig,
 ) -> dict[str, Any]:
     """Run post-training evaluation and save plots plus metrics."""
+    use_distributed_prediction = prepared.backend == "evenet" and int(os.environ.get("WORLD_SIZE", "1")) > 1
+    is_primary = _is_primary_process()
+    dist = None
+    if use_distributed_prediction:
+        try:
+            import torch.distributed as dist  # type: ignore
+        except ModuleNotFoundError:
+            dist = None
+
+    def prediction_barrier() -> None:
+        if dist is not None and dist.is_available() and dist.is_initialized():
+            dist.barrier()
+
     class_names = prepared.split.class_names
     train_inputs, validation_inputs = _resolve_split_inputs(prepared, config)
     LOGGER.info("Predicting scores for training split (%d events).", len(prepared.split.train_frame))
@@ -849,76 +862,80 @@ def evaluate_with_model(
     validation_scores = model.predict_proba(validation_inputs)
 
     average_modes = tuple(config.evaluation.roc_average_modes)
-    train_scored, train_summary, roc_train_metrics, roc_train_curves, train_confusion = _evaluate_scored_frame(
-        prepared.split.train_frame,
-        prepared.split.y_train,
-        class_names,
-        prepared.split.event_w_train,
-        train_scores,
-        average_modes,
-    )
-    validation_scored, validation_summary, roc_validation_metrics, roc_validation_curves, validation_confusion = _evaluate_scored_frame(
-        prepared.split.validation_frame,
-        prepared.split.y_validation,
-        class_names,
-        prepared.split.event_w_validation,
-        validation_scores,
-        average_modes,
-    )
+    metrics_payload: dict[str, Any] = {}
+    if is_primary:
+        train_scored, train_summary, roc_train_metrics, roc_train_curves, train_confusion = _evaluate_scored_frame(
+            prepared.split.train_frame,
+            prepared.split.y_train,
+            class_names,
+            prepared.split.event_w_train,
+            train_scores,
+            average_modes,
+        )
+        validation_scored, validation_summary, roc_validation_metrics, roc_validation_curves, validation_confusion = _evaluate_scored_frame(
+            prepared.split.validation_frame,
+            prepared.split.y_validation,
+            class_names,
+            prepared.split.event_w_validation,
+            validation_scores,
+            average_modes,
+        )
 
-    metrics_payload: dict[str, Any] = {
-        "train": train_summary,
-        "validation": validation_summary,
-        "evaluation_regions": {},
-        "roc": {},
-        "confusion_matrix": {},
-        "training_weights": {
-            "class_balance": prepared.summary.get("class_balance", {}),
-            "train": prepared.summary.get("training_weights", {}).get("train", {}),
-            "validation": prepared.summary.get("training_weights", {}).get("validation", {}),
-            "evaluation_regions": prepared.summary.get("training_weights", {}).get("evaluation_regions", {}),
-        },
-    }
+        metrics_payload = {
+            "train": train_summary,
+            "validation": validation_summary,
+            "evaluation_regions": {},
+            "roc": {},
+            "confusion_matrix": {},
+            "training_weights": {
+                "class_balance": prepared.summary.get("class_balance", {}),
+                "train": prepared.summary.get("training_weights", {}).get("train", {}),
+                "validation": prepared.summary.get("training_weights", {}).get("validation", {}),
+                "evaluation_regions": prepared.summary.get("training_weights", {}).get("evaluation_regions", {}),
+            },
+        }
 
-    LOGGER.info("Computing ROC metrics.")
-    metrics_payload["roc"]["train"] = roc_train_metrics
-    metrics_payload["roc"]["validation"] = roc_validation_metrics
-    metrics_payload["confusion_matrix"]["train"] = train_confusion
-    metrics_payload["confusion_matrix"]["validation"] = validation_confusion
-    LOGGER.info("Computed ROC metrics and confusion matrices.")
+        LOGGER.info("Computing ROC metrics.")
+        metrics_payload["roc"]["train"] = roc_train_metrics
+        metrics_payload["roc"]["validation"] = roc_validation_metrics
+        metrics_payload["confusion_matrix"]["train"] = train_confusion
+        metrics_payload["confusion_matrix"]["validation"] = validation_confusion
+        LOGGER.info("Computed ROC metrics and confusion matrices.")
 
-    plot_frames = {"train": train_scored, "validation": validation_scored}
-    training_plot_dir = output_dir / "plots" / "training_region"
-    LOGGER.info("Generating training-region score plots.")
-    plot_score_distributions(
-        plot_frames,
-        class_names,
-        training_plot_dir / "scores",
-        config.plots.scores,
-        style=config.plots.style,
-    )
-    LOGGER.info("Generating training-region ROC plot.")
-    plot_roc_summary(
-        {"train": roc_train_curves, "validation": roc_validation_curves},
-        training_plot_dir / "roc",
-        style=config.plots.style,
-    )
-    LOGGER.info("Generating training-region confusion matrix plots.")
-    plot_confusion_summary(
-        metrics_payload["confusion_matrix"],
-        class_names,
-        training_plot_dir / "confusion",
-        style=config.plots.style,
-    )
+        plot_frames = {"train": train_scored, "validation": validation_scored}
+        training_plot_dir = output_dir / "plots" / "training_region"
+        LOGGER.info("Generating training-region score plots.")
+        plot_score_distributions(
+            plot_frames,
+            class_names,
+            training_plot_dir / "scores",
+            config.plots.scores,
+            style=config.plots.style,
+        )
+        LOGGER.info("Generating training-region ROC plot.")
+        plot_roc_summary(
+            {"train": roc_train_curves, "validation": roc_validation_curves},
+            training_plot_dir / "roc",
+            style=config.plots.style,
+        )
+        LOGGER.info("Generating training-region confusion matrix plots.")
+        plot_confusion_summary(
+            metrics_payload["confusion_matrix"],
+            class_names,
+            training_plot_dir / "confusion",
+            style=config.plots.style,
+        )
+    prediction_barrier()
 
     for region_name, frame in prepared.evaluation_frames.items():
         if frame.empty:
             LOGGER.info("Evaluation region '%s' is empty after preprocessing. Skipping score prediction.", region_name)
-            metrics_payload["evaluation_regions"][region_name] = {
-                "summary": compute_basic_frame_summary(frame, class_names),
-                "roc": None,
-                "confusion_matrix": None,
-            }
+            if is_primary:
+                metrics_payload["evaluation_regions"][region_name] = {
+                    "summary": compute_basic_frame_summary(frame, class_names),
+                    "roc": None,
+                    "confusion_matrix": None,
+                }
         else:
             LOGGER.info("Predicting scores for evaluation region '%s' (%d events).", region_name, len(frame))
             region_frame, region_inputs = _resolve_evaluation_region_frame_and_inputs(
@@ -930,45 +947,57 @@ def evaluate_with_model(
                 validation_inputs,
             )
             scores = model.predict_proba(region_inputs)
-            (
-                scored_frame,
-                region_summary,
-                region_roc_metrics,
-                region_roc_curves,
-                region_confusion,
-            ) = _evaluate_scored_frame(
-                region_frame,
-                region_frame["class_id"].to_numpy(dtype=int),
-                class_names,
-                region_frame["event_weight"].to_numpy(dtype=float),
-                scores,
-                average_modes,
-            )
-            metrics_payload["evaluation_regions"][region_name] = {
-                "summary": region_summary,
-                "roc": region_roc_metrics,
-                "confusion_matrix": region_confusion,
-            }
-            region_plot_dir = output_dir / "plots" / "evaluation_regions" / region_name
-            LOGGER.info("Generating plots for evaluation region '%s'.", region_name)
-            plot_score_distributions(
-                {"region": scored_frame},
-                class_names,
-                region_plot_dir / "scores",
-                config.plots.scores,
-                style=config.plots.style,
-            )
-            plot_roc_summary(
-                {"region": region_roc_curves},
-                region_plot_dir / "roc",
-                style=config.plots.style,
-            )
-            plot_confusion_summary(
-                {"region": region_confusion},
-                class_names,
-                region_plot_dir / "confusion",
-                style=config.plots.style,
-            )
+            if is_primary:
+                (
+                    scored_frame,
+                    region_summary,
+                    region_roc_metrics,
+                    region_roc_curves,
+                    region_confusion,
+                ) = _evaluate_scored_frame(
+                    region_frame,
+                    region_frame["class_id"].to_numpy(dtype=int),
+                    class_names,
+                    region_frame["event_weight"].to_numpy(dtype=float),
+                    scores,
+                    average_modes,
+                )
+                metrics_payload["evaluation_regions"][region_name] = {
+                    "summary": region_summary,
+                    "roc": region_roc_metrics,
+                    "confusion_matrix": region_confusion,
+                }
+                region_plot_dir = output_dir / "plots" / "evaluation_regions" / region_name
+                LOGGER.info("Generating plots for evaluation region '%s'.", region_name)
+                plot_score_distributions(
+                    {"region": scored_frame},
+                    class_names,
+                    region_plot_dir / "scores",
+                    config.plots.scores,
+                    style=config.plots.style,
+                )
+                plot_roc_summary(
+                    {"region": region_roc_curves},
+                    region_plot_dir / "roc",
+                    style=config.plots.style,
+                )
+                plot_confusion_summary(
+                    {"region": region_confusion},
+                    class_names,
+                    region_plot_dir / "confusion",
+                    style=config.plots.style,
+                )
+        prediction_barrier()
+
+    if use_distributed_prediction and dist is not None and dist.is_available() and dist.is_initialized():
+        try:
+            dist.barrier()
+        finally:
+            dist.destroy_process_group()
+
+    if not is_primary:
+        LOGGER.info("Distributed EveNet prediction complete on rank %d.", _env_rank())
+        return {}
 
     LOGGER.info("Writing evaluation metrics to %s", output_dir / "metrics")
     _save_json(output_dir / "metrics" / "metrics.json", metrics_payload)
@@ -1017,6 +1046,7 @@ def train_from_config(config: ExperimentConfig) -> dict[str, Any]:
         y_validation=prepared.split.y_validation,
         validation_sample_weight=prepared.split.w_validation,
     )
+    use_distributed_prediction = backend == "evenet" and int(os.environ.get("WORLD_SIZE", "1")) > 1
     evaluation_metrics = None
     if is_primary:
         LOGGER.info("Saving trained model artifact.")
@@ -1031,6 +1061,15 @@ def train_from_config(config: ExperimentConfig) -> dict[str, Any]:
                 "model_input_backend": backend,
             },
         )
+    if use_distributed_prediction:
+        if is_primary:
+            LOGGER.info("Beginning post-training evaluation with distributed EveNet prediction.")
+        else:
+            LOGGER.info("Participating in distributed EveNet prediction on rank %d.", _env_rank())
+        evaluation_metrics = evaluate_with_model(model, prepared, output_dir, config)
+        if is_primary:
+            LOGGER.info("Training complete. Outputs written to %s", output_dir)
+    elif is_primary:
         LOGGER.info("Beginning post-training evaluation.")
         evaluation_metrics = evaluate_with_model(model, prepared, output_dir, config)
         LOGGER.info("Training complete. Outputs written to %s", output_dir)
