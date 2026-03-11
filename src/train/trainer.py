@@ -641,21 +641,6 @@ def prepare_training_data(
             name="validation",
             cache_root=evenet_cache_root,
         )
-        if backend == "evenet" and evenet_cache_root is not None:
-            for region_name in evaluation_frames:
-                if not _evaluation_region_matches_training_selection(config, region_name):
-                    continue
-                region_cache_path = evenet_cache_root / _cache_file_name(f"evaluation:{region_name}")
-                if region_cache_path.exists():
-                    continue
-                LOGGER.info(
-                    "Synthesizing EveNet cache for evaluation region '%s' from train/validation splits.",
-                    region_name,
-                )
-                _save_cached_evenet_inputs(
-                    region_cache_path,
-                    _concatenate_evenet_inputs(train_inputs, validation_inputs),
-                )
     else:
         LOGGER.info("Skipping %s model input preparation for this command.", backend)
 
@@ -755,11 +740,6 @@ def _resolve_evaluation_region_frame_and_inputs(
 ) -> tuple[Any, Any]:
     cache_root = prepared.evenet_cache_root
     cache_path = cache_root / _cache_file_name(f"evaluation:{region_name}") if cache_root is not None else None
-    if cache_path is not None and cache_path.exists():
-        region_inputs = _load_cached_evenet_inputs(cache_path)
-        _log_evenet_input_summary(f"evaluation:{region_name}", region_inputs)
-        return frame, region_inputs
-
     if prepared.backend == "evenet" and _evaluation_region_matches_training_selection(config, region_name):
         if train_inputs is None or validation_inputs is None:
             raise ValueError(
@@ -768,14 +748,17 @@ def _resolve_evaluation_region_frame_and_inputs(
         region_frame = pd.concat([prepared.split.train_frame, prepared.split.validation_frame], ignore_index=True)
         region_inputs = _concatenate_evenet_inputs(train_inputs, validation_inputs)
         LOGGER.info(
-            "Composed EveNet evaluation inputs for '%s' from cached train/validation splits because the selection "
-            "matches the training region.",
+            "Reconstructed EveNet evaluation inputs for '%s' from cached train/validation splits because the "
+            "selection matches the training region.",
             region_name,
         )
-        if cache_path is not None:
-            _save_cached_evenet_inputs(cache_path, region_inputs)
         _log_evenet_input_summary(f"evaluation:{region_name}", region_inputs)
         return region_frame, region_inputs
+
+    if cache_path is not None and cache_path.exists():
+        region_inputs = _load_cached_evenet_inputs(cache_path)
+        _log_evenet_input_summary(f"evaluation:{region_name}", region_inputs)
+        return frame, region_inputs
 
     if prepared.backend == "evenet":
         missing_branches = [branch for branch in required_evenet_branches(config.model.params) if branch not in frame.columns]
