@@ -164,7 +164,7 @@ def apply_training_class_balance(
         formula = "training_weight *= effective-number class weight computed from training_event_count_class"
 
     raw_multipliers = {
-        class_id: float(multiplier) for class_id, multiplier in zip(ordered_class_ids, multiplier_values, strict=False)
+        class_id: float(multiplier) for class_id, multiplier in zip(ordered_class_ids, multiplier_values)
     }
     balanced[weight_column] = balanced[weight_column] * balanced[class_column].map(
         raw_multipliers
@@ -176,7 +176,7 @@ def apply_training_class_balance(
         "formula": formula,
         "reference_values_by_class": {
             str(label_map.get(class_id, class_id)): float(value)
-            for class_id, value in zip(ordered_class_ids, reference_values, strict=False)
+            for class_id, value in zip(ordered_class_ids, reference_values)
         },
         "counts_by_class": counts_by_class,
         "multipliers_by_class": {

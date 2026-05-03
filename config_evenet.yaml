@@ -1,75 +1,64 @@
 run:
-  output_dir: outputs/hww_ggf_vbf_bkg_evenet
+  output_dir: outputs/4top_ssml_evenet
   logging_level: INFO
 
 dataset:
-  root_dir: data
-  tree_name: reco
-  file_pattern: "*.root"
+  root_dir: workspace/4top_data
+  tree_name: events
+  file_pattern: "*_ssml_events.root"
+  # EveNet uses its fixed point-cloud/global schema from model.params.input_branches.
+  # Leave this empty unless you also want scalar columns for bookkeeping.
   features: []
-  training_selection: "nJets_NOSYS >= 3"
+  training_selection: "jet_n >= 6 and lep_n >= 2"
   evaluation_selections:
-    baseline_2j: "nJets_NOSYS >= 3"
-#    vbf_like: "nJets_NOSYS >= 2 and mjj_GeV_NOSYS > 400 and nBJets_90_NOSYS == 0"
+    baseline: "jet_n >= 6 and lep_n >= 2"
+    high_btag: "jet_n >= 6 and lep_n >= 2 and n_bjet_wp77 >= 6"
   metadata:
     skip_unknown_files: false
     filename_patterns:
-      mc: "^(?P<process>.+?)_(?P<dsid>\\d+)_(?P<campaign>mc\\w+)_(?P<simulation>[^.]+)\\.root$"
-      data: "^(?P<process>Data)_(?P<data_stream>\\d+)_(?P<campaign>\\d{4})_data\\.root$"
+      mc: "^(?P<process>tttt|ttW|ttZ|ttH|ttbar)_ssml_events\\.root$"
     sample_map_by_process: {}
     sample_map_by_dsid: {}
     sample_rules:
-      - sample: ggF_HWW
+      - sample: tttt
         match:
-          process: HWW_ggf
-      - sample: VBF_HWW
+          process: tttt
+      - sample: ttW
         match:
-          process: HWW_vbf
-      - sample: top
+          process: ttW
+      - sample: ttZ
         match:
-          process:
-            - Ttbar
-            - Wt
-      - sample: diboson
+          process: ttZ
+      - sample: ttH
         match:
-          process:
-            - Diboson_QCD
-            - VGammajets
-      - sample: Zjets
+          process: ttH
+      - sample: ttbar
         match:
-          process:
-            - Zjets
-            - Ztautau
-      - sample: Wjets
-        match:
-          process: Wjets
+          process: ttbar
     class_definitions:
       default:
-        ggF:
-          - ggF_HWW
-        VBF:
-          - VBF_HWW
-        Bkg:
-          - top
-          - diboson
-          - Zjets
-          - Wjets
-      fine_bkg:
-        ggF:
-          - ggF_HWW
-        VBF:
-          - VBF_HWW
-        top:
-          - top
-        diboson:
-          - diboson
-        Zjets_Wjets:
-          - Zjets
-          - Wjets
+        tttt:
+          - tttt
+        background:
+          - ttW
+          - ttZ
+          - ttH
+          - ttbar
+      process:
+        tttt:
+          - tttt
+        ttW:
+          - ttW
+        ttZ:
+          - ttZ
+        ttH:
+          - ttH
+        ttbar:
+          - ttbar
     active_class_definition: default
 
 weights:
-  branch: weight_total_NOSYS
+  branch: weight
   mode: zero_negative
   evaluation:
     global_multiplier: 1.0
@@ -89,7 +78,7 @@ split:
 
 preprocessing:
   replace_infinite_with_nan: true
-  missing_value_strategy: drop
+  missing_value_strategy: impute_median
   impute_strategy: median
 
 model:
@@ -100,9 +89,9 @@ model:
     batch_size: 128
     learning_rate: [0.0001, 0.00005, 0.00001]
     weight_decay: 0.01
-    module_lists: [ [ "Classification" ], [ "ObjectEncoder" ], [ "PET", "GlobalEmbedding" ] ]
+    module_lists: [["Classification"], ["ObjectEncoder"], ["PET", "GlobalEmbedding"]]
     auto_ddp: true
-    cache_tensors: true
+    cache_tensors: false
     cache_dir: cache/evenet_inputs
     early_stop_patience: 10
     save_top_k: 1
@@ -115,21 +104,25 @@ model:
     use_peft: false
     use_wandb: false
     gamma: 0.0
-    # Optional overrides if the ntuple naming changes:
-    # input_branches:
-    #   jets_pt: jets_pt_GeV_NOSYS
-    #   jets_eta: jets_eta_NOSYS
-    #   jets_phi: jets_phi_NOSYS
-    #   jets_energy: jets_E_GeV_NOSYS
-    #   leptons_pt: leps_tight_pt_GeV_NOSYS
-    #   leptons_eta: leps_tight_eta_NOSYS
-    #   leptons_phi: leps_tight_phi_NOSYS
-    #   leptons_energy: leps_tight_E_GeV_NOSYS
-    #   leptons_pdg: leps_tight_pdg_NOSYS
-    #   nbjets: nBJets_90_NOSYS
-    #   njets: nJets_NOSYS
-    #   met: met_tight_significance_NOSYS
-    #   met_phi: null
+    max_particles: 18
+    btag_quantile_min: 1
+    input_branches:
+      jets_pt: jet_pt
+      jets_eta: jet_eta
+      jets_phi: jet_phi
+      jets_energy: jet_e
+      jets_btag_quantile: jet_btag_quantile
+      leptons_pt: lep_pt
+      leptons_eta: lep_eta
+      leptons_phi: lep_phi
+      leptons_energy: lep_e
+      leptons_type: lep_type
+      leptons_charge: lep_charge
+      leptons_pdg: null
+      nbjets: n_bjet_wp77
+      njets: jet_n
+      met: met
+      met_phi: met_phi
 
 plots:
   style: default

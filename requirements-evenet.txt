@@ -1,0 +1,3 @@
+# Optional EveNet backend dependency.
+# Install this only in an environment where evenet-lite is available.
+evenet-lite>=0.3.0

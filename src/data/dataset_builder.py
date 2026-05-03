@@ -1,4 +1,4 @@
-"""Dataset assembly for HWW classification."""
+"""Dataset assembly for classification workflows."""
 
 from __future__ import annotations
 
@@ -10,6 +10,13 @@ import pandas as pd
 from src.config import ExperimentConfig
 from src.data.labels import LabelMapping, add_label_ids, build_label_mapping
 from src.data.selections import apply_selection, extract_branch_names
+from src.data.tabular_features import (
+    add_tabular_features,
+    has_engineered_tabular_features,
+    required_tabular_branches,
+    validate_no_truth_branches,
+    validate_tabular_columns,
+)
 from src.data.weights import build_weight_columns, ensure_finite_weights, weighted_yields_by_class
 from src.logging_utils import get_logger
 from src.root_io.discover import discover_root_files
@@ -63,6 +70,12 @@ def _selection_branches(config: ExperimentConfig) -> list[str]:
     return sorted(required)
 
 
+def _requested_tabular_columns(config: ExperimentConfig) -> list[str]:
+    requested = list(config.dataset.features)
+    requested.extend(_selection_branches(config))
+    return _unique_preserving_order(requested)
+
+
 def _backend_required_branches(config: ExperimentConfig) -> list[str]:
     if config.model.backend.lower() != "evenet":
         return []
@@ -73,8 +86,18 @@ def _backend_required_branches(config: ExperimentConfig) -> list[str]:
 
 def build_dataset_collection(config: ExperimentConfig) -> DatasetCollection:
     """Read ROOT files, assign metadata, and build selected dataframes."""
+    backend = config.model.backend.lower()
     features = list(config.dataset.features)
-    required_branches = _unique_preserving_order(features + _selection_branches(config) + _backend_required_branches(config))
+    if backend == "xgboost":
+        tabular_columns = _requested_tabular_columns(config)
+        validate_tabular_columns(tabular_columns)
+        required_branches = required_tabular_branches(tabular_columns)
+        allow_vector_branches = has_engineered_tabular_features(tabular_columns)
+    else:
+        tabular_columns = []
+        required_branches = _unique_preserving_order(features + _selection_branches(config) + _backend_required_branches(config))
+        allow_vector_branches = True
+    validate_no_truth_branches(required_branches, context=f"{backend} input branches")
     file_paths = discover_root_files(config.dataset.root_dir, config.dataset.file_pattern)
     LOGGER.info(
         "Discovered %d ROOT files under %s. Reading %d required branches.",
@@ -96,10 +119,12 @@ def build_dataset_collection(config: ExperimentConfig) -> DatasetCollection:
             path,
             resolved_tree_name,
             required_branches,
-            allow_vector_branches=config.model.backend.lower() == "evenet",
+            allow_vector_branches=allow_vector_branches,
         )
         resolved_tree_name = read_result.tree_name
         frame = read_result.frame.copy()
+        if backend == "xgboost":
+            frame = add_tabular_features(frame, tabular_columns)
         frame["file_path"] = str(path)
         frame["file_name"] = metadata.file_name
         frame["process"] = metadata.process

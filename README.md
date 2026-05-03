@@ -1,187 +1,521 @@
-# hww_classification
+# cls_4top
 
-Compact HWW multiclass training repository for ROOT ntuples.
+Classification template for a 4-top same-sign multilepton analysis.
 
-Current default task:
+The default task is binary:
 
-- `ggF_HWW` vs `VBF_HWW` vs `Bkg`
+- `tttt`
+- `background` from `ttW`, `ttZ`, `ttH`, and `ttbar`
 
-User-facing files:
+The same configs also include a `process` class definition if you want five output classes.
 
-- [config.yaml](/Users/avencastmini/PycharmProjects/hww_classification/config.yaml)
-- [main.py](/Users/avencastmini/PycharmProjects/hww_classification/main.py)
-- [requirements.txt](/Users/avencastmini/PycharmProjects/hww_classification/requirements.txt)
+## Input ROOT Files
 
-Core code is under [src](/Users/avencastmini/PycharmProjects/hww_classification/src):
+The scanned files live under:
 
-- `root_io/`: ROOT discovery, filename parsing, tree reading
-- `data/`: labels, selections, weights, preprocessing, splitting
-- `models/`: model interface plus XGBoost and EveNet backends
-- `plotting/`: input DQM, score, and ROC plots
-- `evaluation/`: metrics
-- `train/`: training and evaluation orchestration
+```text
+workspace/4top_data/
+```
+
+The training configs read only files matching:
+
+```text
+*_ssml_events.root
+```
+
+This intentionally selects:
+
+- `tttt_ssml_events.root`
+- `ttW_ssml_events.root`
+- `ttZ_ssml_events.root`
+- `ttH_ssml_events.root`
+- `ttbar_ssml_events.root`
+
+and ignores the duplicate-looking `ssml_ttW.root_events.root`.
+
+Each selected file has one TTree:
+
+```text
+events
+```
+
+The scanned tree has 121 branches. The useful reconstructed groups are:
+
+- event weights and IDs: `weight`, `channelNumber`, `eventNumber`, `runNumber`
+- scalar counts: `jet_n`, `lep_n`, `tau_n`, `photon_n`, `n_bjet_wp70`, `n_bjet_wp77`, `n_bjet_wp85`
+- trigger and scale-factor branches
+- reconstructed jets: `jet_pt`, `jet_eta`, `jet_phi`, `jet_e`, `jet_btag_quantile`, `jet_jvt`, `jet_fjvt`
+- large-R jets, leptons, photons, taus
+- MET: `met`, `met_phi`, `met_mpx`, `met_mpy`
+
+Truth branches are present in the files, but this repository rejects `truth_*` branches for classification inputs. The current XGBoost and EveNet paths use reconstructed branches only.
 
 ## Install
 
 ```bash
-python -m venv .venv
+python3 -m venv .venv
 source .venv/bin/activate
-pip install -r requirements.txt
+python -m pip install -r requirements.txt
 ```
 
-No package installation is required.
+For the EveNet backend, install the optional EveNet package in the same environment:
 
-## Data
-
-Expected input directory:
-
-```text
-data/
+```bash
+python -m pip install -r requirements-evenet.txt
 ```
 
-The default tree name is `reco`. Files matching the configured `Data_*` pattern are ignored; the current workflow expects labelled MC files only.
-Relative paths in [config.yaml](/Users/avencastmini/PycharmProjects/hww_classification/config.yaml) are resolved from the current working directory where you launch the command.
+If `evenet-lite` is installed from a private source instead of PyPI, install that source package after the base requirements.
 
-## Commands
+## Run XGBoost
+
+The default config is `config_xgb.yaml`, so these are equivalent:
 
 ```bash
 python main.py make-dataset
-python main.py plot-inputs
-python main.py train
-python main.py evaluate
+python main.py make-dataset --config config_xgb.yaml
 ```
 
-Optional arguments:
+Common commands:
 
 ```bash
-python main.py train --config path/to/config.yaml
-python main.py evaluate --config path/to/config.yaml --model-dir path/to/model
+python main.py make-dataset --config config_xgb.yaml
+python main.py plot-inputs --config config_xgb.yaml
+python main.py train --config config_xgb.yaml
+python main.py evaluate --config config_xgb.yaml
 ```
 
-With the default config, run from [workspace](/Users/avencastmini/PycharmProjects/hww_classification/workspace) if you want inputs under `data/` and outputs under `outputs/` inside that directory.
+Default outputs are written to:
 
-## Config
-
-Everything is in [config.yaml](/Users/avencastmini/PycharmProjects/hww_classification/config.yaml):
-
-- input directory and tree
-- feature list
-- training and evaluation selections
-- filename parsing and sample-to-class mapping
-- weights
-- split settings
-- preprocessing
-- backend-specific model hyperparameters
-- XGBoost fit logging
-- plotting
-- output directory
-
-Default class definition:
-
-- `ggF`
-- `VBF`
-- `Bkg`
-
-Alternative finer backgrounds are already defined in the same file:
-
-```yaml
-dataset:
-  metadata:
-    active_class_definition: fine_bkg
+```text
+outputs/4top_ssml_xgboost/
 ```
 
-Selections use pandas-query-style expressions, for example:
+The checked training run produced a validation macro AUC of about `0.944` with the example feature list. Treat that as a pipeline sanity check, not an optimized analysis result.
 
-```yaml
-dataset:
-  training_selection: "nJets_NOSYS >= 2"
-  evaluation_selections:
-    vbf_like: "nJets_NOSYS >= 2 and mjj_GeV_NOSYS > 400 and nBJets_90_NOSYS == 0"
+## Run EveNet
+
+EveNet uses the same CLI with `config_evenet.yaml`:
+
+```bash
+python main.py make-dataset --config config_evenet.yaml
+python main.py plot-inputs --config config_evenet.yaml
+python main.py train --config config_evenet.yaml
 ```
 
-Weights are built from `weight_total_NOSYS` plus optional per-sample, per-class, and training-only class-balance factors. The base-weight handling is configured with `weights.mode`:
+Default outputs are written to:
 
-- `raw`: keep the original sign
-- `abs`: use `abs(weight_total_NOSYS)`
-- `zero_negative`: set negative weights to `0`
+```text
+outputs/4top_ssml_evenet/
+```
 
-`zero_negative` is the safe default for XGBoost training. The XGBoost path uses scalar branches only.
+The EveNet input schema is fixed by `src/data/evenet_features.py`:
 
-## EveNet
+- particle tensor `x`: `energy`, `pt`, `eta`, `phi`, `isBTag`, `isLepton`, `Charge`
+- mask tensor `x_mask`
+- global tensor `globals`: `met`, `met_phi`, `nLepton`, `nbJet`, `nJet`, `HT`, `HT_lep`, `M_all`, `M_leps`, `M_bjets`
 
-Set `model.backend: evenet` to switch the training path to `evenet-lite`. The CLI stays the same:
+For these ntuples the default mapping is:
 
 ```yaml
 model:
   backend: evenet
-  artifact_name: best.ckpt
   params:
-    epochs: 25
-    batch_size: 512
-    lr: 0.001
-    auto_ddp: true
-    cache_tensors: true
-    pretrained: false
-    early_stop_patience: 10
-    use_wandb: false
+    input_branches:
+      jets_pt: jet_pt
+      jets_eta: jet_eta
+      jets_phi: jet_phi
+      jets_energy: jet_e
+      jets_btag_quantile: jet_btag_quantile
+      leptons_pt: lep_pt
+      leptons_eta: lep_eta
+      leptons_phi: lep_phi
+      leptons_energy: lep_e
+      leptons_type: lep_type
+      leptons_charge: lep_charge
+      nbjets: n_bjet_wp77
+      njets: jet_n
+      met: met
+      met_phi: met_phi
 ```
 
-For EveNet, `dataset.features` is optional and can be left empty. The backend builds inputs from vector ntuple branches directly.
+Do not edit `dataset.features` for EveNet model inputs. Change `model.params.input_branches`, `max_particles`, or `btag_quantile_min` only when the ROOT branch names or object encoding changes.
 
-The repo now carries the normalization checkpoint at [assets/evenet/normalization_pretrain.pt](/Users/avencastmini/PycharmProjects/hww_classification/assets/evenet/normalization_pretrain.pt), and the EveNet backend uses it by default.
+## Config Files
 
-If `model.params.cache_tensors: true`, the backend stores prepared EveNet split metadata plus processed `.pt` inputs under `run.output_dir/cache/evenet_inputs/`. Once the cache is complete for a command, later runs can skip ROOT reads entirely as long as the dataset selections, metadata mapping, split settings, EveNet input spec, and source ROOT files still match.
+There are two main configs:
 
-If `model.params.auto_ddp: true` and more than one CUDA GPU is visible on a single node, `train` auto-relaunches itself with `torchrun --standalone --nproc_per_node=<visible_gpus>`. The parent process first ensures the EveNet cache exists so the distributed workers load from cache instead of each rereading the ROOT files. Single-GPU and CPU runs are unchanged.
+- `config_xgb.yaml`: tabular XGBoost training. New users should start here.
+- `config_evenet.yaml`: EveNet point-cloud training. Use this only when the EveNet environment is installed.
 
-Default EveNet inputs are built from the current HWW ntuples with these branches:
+Both files have the same top-level structure. Relative paths are resolved from the directory where you run `python main.py ...`. If you run commands from the repository root, the default paths work as written.
 
-- jets: `jets_pt_GeV_NOSYS`, `jets_eta_NOSYS`, `jets_phi_NOSYS`, `jets_E_GeV_NOSYS`
-- leptons: `leps_tight_pt_GeV_NOSYS`, `leps_tight_eta_NOSYS`, `leps_tight_phi_NOSYS`, `leps_tight_E_GeV_NOSYS`, `leps_tight_pdg_NOSYS`
-- globals: `nBJets_90_NOSYS`, `nJets_NOSYS`, `met_tight_significance_NOSYS`
+### `run`
 
-These can be overridden with `model.params.input_branches`.
+Controls run-level output and logging:
 
-The current ntuples do not expose separate b-jet, tau, or MET-phi collections, so the default builder makes three HWW-specific approximations:
-
-- b-jets are taken as the leading `nBJets_90_NOSYS` jets after sorting by `pt`
-- taus are omitted
-- `met_phi` is filled with `0.0`, and `met_tight_significance_NOSYS` is used as the available MET-like scalar
-
-`plot-inputs` and `train` now generate EveNet input DQM plots from the actual backend inputs:
-
-- `plots/input_dqm/x/`: flattened valid particle entries for each `x` feature
-- `plots/input_dqm/globals/`: per-event global inputs
-
-Training-only class balancing is controlled by `weights.training.class_balance_mode`:
-
-- `none`: keep the configured `training_weight` as-is
-- `equal`: scale each class to the class with the largest pre-balance training-weight sum
-- `effective`: use effective-number class weights computed from the training event counts per class
-
-This balancing is computed from the training split only. `equal` uses the pre-balance `training_weight` sums per class as the reference; `effective` uses the training event counts per class. The dataset summary stores the mode, reference basis, reference values by class, per-class multipliers, and training-weight sums before and after balancing.
-The saved metrics and model metadata also include explicit `training_weights` and `class_balance` sections so you can inspect the effective balanced factor for each class.
-
-## Outputs
-
-Default output directory:
-
-```text
-outputs/hww_ggf_vbf_bkg_xgboost/
+```yaml
+run:
+  output_dir: outputs/4top_ssml_xgboost
+  logging_level: INFO
 ```
 
-Saved artifacts include:
+Change `output_dir` when you want to keep separate experiments. For example:
 
-- config snapshots
-- dataset summaries
-- input DQM plots
-- saved model and metadata
-- training-region score plots
-- training-region ROC plots with train solid and validation dashed
-- training-region weighted confusion matrices
-- per-evaluation-region score, ROC, and confusion plots
-- metrics in JSON and YAML
+```yaml
+run:
+  output_dir: outputs/xgb_more_features_v1
+```
 
-## Extending
+The code writes config snapshots, dataset summaries, plots, model files, and metrics under this directory.
 
-To add another backend, implement the interface in [src/models/base.py](/Users/avencastmini/PycharmProjects/hww_classification/src/models/base.py) and register it in [src/models/__init__.py](/Users/avencastmini/PycharmProjects/hww_classification/src/models/__init__.py).
+### `dataset`
+
+Controls which ROOT files are read, which tree is used, which features enter the model, and which event selections are applied:
+
+```yaml
+dataset:
+  root_dir: workspace/4top_data
+  tree_name: events
+  file_pattern: "*_ssml_events.root"
+```
+
+Usually you only change:
+
+- `root_dir` if your ROOT files are somewhere else
+- `file_pattern` if your filenames use a different naming convention
+- `features` for XGBoost tabular inputs
+- `training_selection` and `evaluation_selections` for event regions
+
+Do not set `tree_name` to `reco`; these 4-top files use `events`.
+
+### `dataset.features`
+
+For XGBoost, this is the final ordered feature list passed to the model:
+
+```yaml
+dataset:
+  features:
+    - jet_n
+    - lep_n
+    - met
+    - ht_jets
+    - m_jj_12
+```
+
+Each entry must be either a scalar reconstructed ROOT branch or an engineered feature from `src/data/tabular_features.py`. Do not put raw vector branches such as `jet_pt` or `lep_pt` directly in this list; use engineered names like `jet1_pt`, `lep2_eta`, `m_j1l2`, or add a new engineered feature.
+
+For EveNet, leave `dataset.features: []`. EveNet inputs come from `model.params.input_branches`.
+
+### `dataset.training_selection`
+
+This is the selection used to create the training and validation dataset:
+
+```yaml
+training_selection: "jet_n >= 6 and lep_n >= 2"
+```
+
+Selections use pandas-query syntax. Use `and`, `or`, `not`, comparison operators, and parentheses:
+
+```yaml
+training_selection: "jet_n >= 6 and lep_n >= 2 and met > 30"
+```
+
+For XGBoost, selections may use engineered tabular features if those features are available from `src/data/tabular_features.py`, for example:
+
+```yaml
+training_selection: "jet_n >= 6 and lep_n >= 2 and st > 800"
+```
+
+For EveNet, keep selections to direct scalar ROOT branches unless the feature is explicitly read elsewhere. EveNet does not use `dataset.features`.
+
+### `dataset.evaluation_selections`
+
+These are extra regions evaluated after training:
+
+```yaml
+evaluation_selections:
+  baseline: "jet_n >= 6 and lep_n >= 2"
+  high_btag: "jet_n >= 6 and lep_n >= 2 and n_bjet_wp77 >= 6"
+  high_st: "jet_n >= 6 and lep_n >= 2 and st > 800"
+```
+
+The model is trained only on `training_selection`. Evaluation selections are for reporting metrics and plots in additional regions.
+
+### `dataset.metadata`
+
+This block maps filenames to samples and samples to training classes. The current filename regex expects names like `tttt_ssml_events.root`:
+
+```yaml
+filename_patterns:
+  mc: "^(?P<process>tttt|ttW|ttZ|ttH|ttbar)_ssml_events\\.root$"
+```
+
+The `process` captured from the filename is mapped through `sample_rules`, then assigned to classes through `class_definitions`.
+
+The default binary setup is:
+
+```yaml
+class_definitions:
+  default:
+    tttt:
+      - tttt
+    background:
+      - ttW
+      - ttZ
+      - ttH
+      - ttbar
+active_class_definition: default
+```
+
+To train five process classes instead:
+
+```yaml
+dataset:
+  metadata:
+    active_class_definition: process
+```
+
+If you add a new sample file, update the filename regex, add a `sample_rules` entry, and assign that sample to a class.
+
+### `weights`
+
+Controls event weights used for metrics and model training:
+
+```yaml
+weights:
+  branch: weight
+  mode: zero_negative
+```
+
+`branch` must be a scalar branch in the ROOT tree. `mode` controls how negative weights are handled:
+
+- `raw`: keep signed weights
+- `abs`: use absolute values
+- `zero_negative`: set negative weights to zero
+
+For XGBoost, use `zero_negative` or `abs`; XGBoost does not accept negative sample weights.
+
+The `training` sub-block can rebalance classes:
+
+```yaml
+training:
+  class_balance_mode: equal
+```
+
+Useful values are:
+
+- `none`: no additional class balancing
+- `equal`: scale classes to equal total training weight
+- `effective`: effective-number class weighting from event counts
+
+### `split`
+
+Controls the train/validation split:
+
+```yaml
+split:
+  train_fraction: 0.7
+  shuffle: true
+  stratify: true
+  random_seed: 42
+```
+
+Keep `stratify: true` for classification unless a class has too few events. Change `random_seed` when you want an independent split.
+
+### `preprocessing`
+
+Controls scalar feature cleaning for XGBoost:
+
+```yaml
+preprocessing:
+  replace_infinite_with_nan: true
+  missing_value_strategy: impute_median
+  impute_strategy: median
+```
+
+Recommended first-use setting is `impute_median`, because leading-object or pairwise features can be missing when an event lacks enough objects. Use `drop` only when you intentionally want to remove rows with missing feature values.
+
+EveNet skips this scalar preprocessing because its inputs are built directly from object collections.
+
+### `model`
+
+Controls which backend runs and the backend-specific hyperparameters.
+
+For XGBoost:
+
+```yaml
+model:
+  backend: xgboost
+  artifact_name: model.json
+  early_stopping_rounds: 25
+  params:
+    n_estimators: 400
+    learning_rate: 0.05
+    max_depth: 4
+```
+
+Most first changes should be made under `model.params`: `n_estimators`, `learning_rate`, `max_depth`, `subsample`, and `colsample_bytree`.
+
+For EveNet:
+
+```yaml
+model:
+  backend: evenet
+  params:
+    max_particles: 18
+    btag_quantile_min: 1
+    input_branches:
+      jets_pt: jet_pt
+      leptons_pt: lep_pt
+```
+
+Only change `input_branches` when your ntuple branch names change. Keep the EveNet feature schema fixed unless you are also changing the EveNet model code.
+
+### `plots` And `evaluation`
+
+`plots` controls histogram binning and Matplotlib style. The default percentile range is useful for avoiding long tails dominating input DQM plots:
+
+```yaml
+plots:
+  input:
+    bins: 40
+    range_mode: percentile
+    percentiles: [1.0, 99.0]
+```
+
+`evaluation` controls ROC averaging modes:
+
+```yaml
+evaluation:
+  roc_average_modes:
+    - macro
+    - weighted
+```
+
+Most users can leave both blocks unchanged.
+
+## Common Config Recipes
+
+Change the input data directory:
+
+```yaml
+dataset:
+  root_dir: /absolute/path/to/root/files
+```
+
+Write a new experiment without overwriting old outputs:
+
+```yaml
+run:
+  output_dir: outputs/my_new_test
+```
+
+Train per-process classes instead of signal-vs-background:
+
+```yaml
+dataset:
+  metadata:
+    active_class_definition: process
+```
+
+Add one XGBoost feature:
+
+```yaml
+dataset:
+  features:
+    - jet_n
+    - lep_n
+    - met
+    - ht_jets
+    - m_jj_12
+    - dr_j1l2
+```
+
+Tighten the training region:
+
+```yaml
+dataset:
+  training_selection: "jet_n >= 7 and lep_n >= 2 and n_bjet_wp77 >= 5"
+```
+
+Disable class balancing:
+
+```yaml
+weights:
+  training:
+    class_balance_mode: none
+```
+
+## Config Checklist
+
+Before launching a long training run, check:
+
+- `dataset.root_dir` exists and contains the ROOT files.
+- `dataset.file_pattern` matches only the files you want.
+- `dataset.tree_name` is `events`.
+- `weights.branch` is a scalar branch and is present in all selected files.
+- XGBoost `dataset.features` contains no `truth_*` branches and no raw RVec branches.
+- `training_selection` keeps events from every class.
+- `run.output_dir` points to a new or intentionally reused output directory.
+
+## Tabular Features
+
+For XGBoost, `dataset.features` in `config_xgb.yaml` is the final model feature list. A feature can be either:
+
+- a direct scalar ROOT branch, such as `jet_n`, `lep_n`, `met`, or `n_bjet_wp77`
+- an engineered feature implemented in `src/data/tabular_features.py`
+
+The current engineered examples include:
+
+- leading objects sorted by pT: `jet1_pt`, `jet2_eta`, `jet4_btag_quantile`, `lep1_charge`, `lep2_type`
+- event sums: `ht_jets`, `ht_leps`, `st`, `met_over_st`
+- flavor/charge counts: `n_electrons`, `n_muons`, `lep_charge_sum`, `n_btag_quantile_ge3`
+- pairwise kinematics: `m_jj_12`, `dr_jj_12`, `m_ll_12`, `m_j1l2`, `dr_j2l1`
+- visible masses: `m_jets`, `m_leps`, `m_visible`
+
+To modify the tabular inputs:
+
+1. Edit `dataset.features` in `config_xgb.yaml`.
+2. Use direct scalar reconstructed branches when possible.
+3. Use existing engineered names from `src/data/tabular_features.py` for vector-derived quantities.
+4. To add a new engineered feature, add its source branches in `tabular_feature_source_branches()` and its calculation in `_compute_feature()`.
+5. Rerun `python main.py plot-inputs --config config_xgb.yaml` to check the distributions before training.
+
+Selections can also use engineered tabular features in the XGBoost config. For example, `high_st` uses:
+
+```yaml
+high_st: "jet_n >= 6 and lep_n >= 2 and st > 800"
+```
+
+## Weights And Classes
+
+The base event weight branch is:
+
+```yaml
+weights:
+  branch: weight
+  mode: zero_negative
+```
+
+`zero_negative` is used because XGBoost does not accept negative sample weights. The training config also applies equal class balancing after the train/validation split. Dataset summaries record the raw weighted yields, balancing multipliers, and final training-weight sums.
+
+To switch from binary classification to per-process classification:
+
+```yaml
+dataset:
+  metadata:
+    active_class_definition: process
+```
+
+## Useful Outputs
+
+Each run writes:
+
+- `dataset/dataset_summary.{txt,json,yaml}`
+- `plots/input_dqm/`
+- `model/metadata.json` and model artifacts
+- `plots/training_region/`
+- `plots/evaluation_regions/`
+- `metrics/metrics.{json,yaml}`
+
+Use the generated `config_snapshot.yaml` in the output directory to record exactly what was trained.

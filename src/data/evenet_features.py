@@ -1,4 +1,4 @@
-"""EveNet input construction for the HWW ntuples."""
+"""EveNet input construction for the 4-top same-sign multilepton ntuples."""
 
 from __future__ import annotations
 
@@ -20,19 +20,22 @@ EVENET_PARTICLE_FEATURE_NAMES = ["energy", "pt", "eta", "phi", "isBTag", "isLept
 EVENET_GLOBAL_FEATURE_NAMES = ["met", "met_phi", "nLepton", "nbJet", "nJet", "HT", "HT_lep", "M_all", "M_leps", "M_bjets"]
 
 DEFAULT_EVENET_BRANCHES: dict[str, str | None] = {
-    "jets_pt": "jets_pt_GeV_NOSYS",
-    "jets_eta": "jets_eta_NOSYS",
-    "jets_phi": "jets_phi_NOSYS",
-    "jets_energy": "jets_E_GeV_NOSYS",
-    "leptons_pt": "leps_tight_pt_GeV_NOSYS",
-    "leptons_eta": "leps_tight_eta_NOSYS",
-    "leptons_phi": "leps_tight_phi_NOSYS",
-    "leptons_energy": "leps_tight_E_GeV_NOSYS",
-    "leptons_pdg": "leps_tight_pdg_NOSYS",
-    "nbjets": "nBJets_90_NOSYS",
-    "njets": "nJets_NOSYS",
-    "met": "met_tight_significance_NOSYS",
-    "met_phi": None,
+    "jets_pt": "jet_pt",
+    "jets_eta": "jet_eta",
+    "jets_phi": "jet_phi",
+    "jets_energy": "jet_e",
+    "jets_btag_quantile": "jet_btag_quantile",
+    "leptons_pt": "lep_pt",
+    "leptons_eta": "lep_eta",
+    "leptons_phi": "lep_phi",
+    "leptons_energy": "lep_e",
+    "leptons_type": "lep_type",
+    "leptons_charge": "lep_charge",
+    "leptons_pdg": None,
+    "nbjets": "n_bjet_wp77",
+    "njets": "jet_n",
+    "met": "met",
+    "met_phi": "met_phi",
 }
 
 
@@ -73,13 +76,16 @@ def resolve_evenet_input_spec(model_params: dict[str, Any] | None = None) -> Eve
         "leptons_eta",
         "leptons_phi",
         "leptons_energy",
-        "leptons_pdg",
         "nbjets",
         "njets",
     ]
     missing = [key for key in required_keys if not branches.get(key)]
     if missing:
         raise ValueError(f"Missing required EveNet input branch mappings: {missing}")
+    if not branches.get("leptons_charge") and not branches.get("leptons_pdg"):
+        raise ValueError("EveNet input construction requires either leptons_charge or leptons_pdg.")
+    if not branches.get("leptons_type") and not branches.get("leptons_pdg"):
+        raise ValueError("EveNet input construction requires either leptons_type or leptons_pdg.")
     return EvenetInputSpec(
         max_particles=int(params.get("max_particles", 18)),
         particle_feature_names=list(params.get("particle_feature_names", EVENET_PARTICLE_FEATURE_NAMES)),
@@ -125,6 +131,11 @@ def _scalar_series(frame: pd.DataFrame, branch_name: str | None, default: float 
 
 def _charge_from_pdg(ak: Any, pdg_ids: Any) -> Any:
     return ak.values_astype(ak.where(pdg_ids > 0, -1.0, ak.where(pdg_ids < 0, 1.0, 0.0)), np.float32)
+
+
+def _lepton_type_from_pdg(ak: Any, pdg_ids: Any) -> Any:
+    abs_pdg = abs(pdg_ids)
+    return ak.values_astype(ak.where(abs_pdg == 11, 11, ak.where(abs_pdg == 13, 13, 0)), np.int32)
 
 
 def _build_particle_block(
@@ -182,11 +193,26 @@ def build_evenet_feature_batch(frame: pd.DataFrame, model_params: dict[str, Any]
     jet_etas = _ragged_series_to_ak(frame, branches["jets_eta"], np.float32)
     jet_phis = _ragged_series_to_ak(frame, branches["jets_phi"], np.float32)
     jet_energies = _ragged_series_to_ak(frame, branches["jets_energy"], np.float32)
+    jet_btag_quantiles = (
+        _ragged_series_to_ak(frame, branches["jets_btag_quantile"], np.int32)
+        if branches.get("jets_btag_quantile")
+        else None
+    )
     lep_pts = _ragged_series_to_ak(frame, branches["leptons_pt"], np.float32)
     lep_etas = _ragged_series_to_ak(frame, branches["leptons_eta"], np.float32)
     lep_phis = _ragged_series_to_ak(frame, branches["leptons_phi"], np.float32)
     lep_energies = _ragged_series_to_ak(frame, branches["leptons_energy"], np.float32)
-    lep_pdgs = _ragged_series_to_ak(frame, branches["leptons_pdg"], np.int32)
+    lep_pdgs = _ragged_series_to_ak(frame, branches["leptons_pdg"], np.int32) if branches.get("leptons_pdg") else None
+    lep_types = (
+        _ragged_series_to_ak(frame, branches["leptons_type"], np.int32)
+        if branches.get("leptons_type")
+        else _lepton_type_from_pdg(ak, lep_pdgs)
+    )
+    lep_charges = (
+        _ragged_series_to_ak(frame, branches["leptons_charge"], np.float32)
+        if branches.get("leptons_charge")
+        else _charge_from_pdg(ak, lep_pdgs)
+    )
     met = _scalar_series(frame, branches["met"], 0.0, np.float32)
     met_phi = _scalar_series(frame, branches["met_phi"], 0.0, np.float32)
     n_jets = _scalar_series(frame, branches["njets"], 0.0, np.float32)
@@ -199,22 +225,25 @@ def build_evenet_feature_batch(frame: pd.DataFrame, model_params: dict[str, Any]
     jet_etas = jet_etas[jet_order]
     jet_phis = jet_phis[jet_order]
     jet_energies = jet_energies[jet_order]
+    if jet_btag_quantiles is not None:
+        jet_btag_quantiles = jet_btag_quantiles[jet_order]
 
     lepton_order = ak.argsort(lep_pts, axis=1, ascending=False)
     lep_pts = lep_pts[lepton_order]
     lep_etas = lep_etas[lepton_order]
     lep_phis = lep_phis[lepton_order]
     lep_energies = lep_energies[lepton_order]
-    lep_pdgs = lep_pdgs[lepton_order]
+    lep_types = lep_types[lepton_order]
+    lep_charges = lep_charges[lepton_order]
 
     available_jets = ak.to_numpy(ak.num(jet_pts, axis=1)).astype(np.int32, copy=False)
     n_bjets = np.minimum(n_bjets, available_jets)
     LOGGER.info("Sorted jets/leptons and clamped b-jet counts in %.1fs", time.perf_counter() - stage_start)
 
     stage_start = time.perf_counter()
-    abs_pdg = np.abs(lep_pdgs)
-    electron_mask = abs_pdg == 11
-    muon_mask = abs_pdg == 13
+    abs_lepton_type = abs(lep_types)
+    electron_mask = abs_lepton_type == 11
+    muon_mask = abs_lepton_type == 13
 
     electron_block = _build_particle_block(
         ak,
@@ -224,7 +253,7 @@ def build_evenet_feature_batch(frame: pd.DataFrame, model_params: dict[str, Any]
         lep_phis[electron_mask],
         tag=0.0,
         lepton_type=1.0,
-        charges=_charge_from_pdg(ak, lep_pdgs[electron_mask]),
+        charges=lep_charges[electron_mask],
     )
     muon_block = _build_particle_block(
         ak,
@@ -234,12 +263,16 @@ def build_evenet_feature_batch(frame: pd.DataFrame, model_params: dict[str, Any]
         lep_phis[muon_mask],
         tag=0.0,
         lepton_type=2.0,
-        charges=_charge_from_pdg(ak, lep_pdgs[muon_mask]),
+        charges=lep_charges[muon_mask],
     )
 
-    jet_index = ak.local_index(jet_pts, axis=1)
-    jet_index, bjet_limits = ak.broadcast_arrays(jet_index, ak.Array(n_bjets))
-    bjet_mask = jet_index < bjet_limits
+    if jet_btag_quantiles is not None:
+        btag_quantile_min = int(model_params.get("btag_quantile_min", 1) if model_params else 1)
+        bjet_mask = jet_btag_quantiles >= btag_quantile_min
+    else:
+        jet_index = ak.local_index(jet_pts, axis=1)
+        jet_index, bjet_limits = ak.broadcast_arrays(jet_index, ak.Array(n_bjets))
+        bjet_mask = jet_index < bjet_limits
 
     bjet_block = _build_particle_block(
         ak,

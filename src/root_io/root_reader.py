@@ -61,7 +61,7 @@ def _is_scalar_branch(branch: Any) -> bool:
     typename = _branch_typename(branch).lower()
     if not typename:
         return True
-    if "vector" in typename or "std::" in typename or "[" in typename:
+    if "vector" in typename or "rvec" in typename or "std::" in typename or "[" in typename:
         return False
     scalar_tokens = (
         "bool",

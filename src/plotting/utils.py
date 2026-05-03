@@ -11,6 +11,9 @@ import numpy as np
 def import_pyplot() -> Any:
     """Import matplotlib.pyplot lazily."""
     try:
+        import matplotlib
+
+        matplotlib.use("Agg", force=True)
         import matplotlib.pyplot as plt
     except ModuleNotFoundError as error:
         raise ModuleNotFoundError(

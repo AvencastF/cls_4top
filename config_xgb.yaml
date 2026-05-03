@@ -1,109 +1,127 @@
 run:
-  output_dir: outputs/hww_ggf_vbf_bkg_xgboost
+  output_dir: outputs/4top_ssml_xgboost
   logging_level: INFO
 
 dataset:
-  root_dir: data
-  tree_name: reco
-  file_pattern: "*.root"
+  root_dir: 4top_data
+  tree_name: events
+  file_pattern: "*_ssml_events.root"
   features:
-    - CJV_leading_pT_GeV_NOSYS
-    - OLV_NOSYS
-    - centralityL1_NOSYS
-    - centralityL2_NOSYS
-    - dRj1l1_NOSYS
-    - dRj1l2_NOSYS
-    - dRj2l1_NOSYS
-    - dRj2l2_NOSYS
-    - detall_NOSYS
-    - dphill_NOSYS
-    - higgsmT_GeV_NOSYS
-    - jet1_eta_NOSYS
-    - jet1_pt_GeV_NOSYS
-    - jet2_eta_NOSYS
-    - jet2_pt_GeV_NOSYS
-    - jet3_eta_NOSYS
-    - jet3_pt_GeV_NOSYS
-    - lep1_tight_eta_NOSYS
-    - lep1_tight_pt_GeV_NOSYS
-    - lep2_tight_eta_NOSYS
-    - lep2_tight_pt_GeV_NOSYS
-    - met_tight_significance_NOSYS
-    - mj1l1_GeV_NOSYS
-    - mj1l2_GeV_NOSYS
-    - mj2l1_GeV_NOSYS
-    - mj2l2_GeV_NOSYS
-    - mjj_GeV_NOSYS
-    - mll_GeV_NOSYS
-    - mtautau_GeV_NOSYS
-    - nBJets_90_NOSYS
-    - nJets30_NOSYS
-    - nJets_NOSYS
-    - pttotal_GeV_NOSYS
-    - sumOfCentralitiesL_NOSYS
-  training_selection: "nJets_NOSYS >= 2"
+    # Direct scalar ROOT branches.
+    - jet_n
+    - lep_n
+    - tau_n
+    - photon_n
+    - n_bjet_wp70
+    - n_bjet_wp77
+    - n_bjet_wp85
+    - met
+    - met_phi
+    # Leading reconstructed jets, sorted by pT inside the feature builder.
+    - jet1_pt
+    - jet2_pt
+    - jet3_pt
+    - jet4_pt
+    - jet5_pt
+    - jet6_pt
+    - jet1_eta
+    - jet2_eta
+    - jet3_eta
+    - jet4_eta
+    - jet1_btag_quantile
+    - jet2_btag_quantile
+    - jet3_btag_quantile
+    - jet4_btag_quantile
+    # Leading reconstructed leptons, sorted by pT.
+    - lep1_pt
+    - lep2_pt
+    - lep1_eta
+    - lep2_eta
+    - lep1_charge
+    - lep2_charge
+    - lep1_type
+    - lep2_type
+    # Event-level and pairwise engineered examples for tabular models.
+    - ht_jets
+    - ht_leps
+    - st
+    - met_over_st
+    - lep_charge_sum
+    - lep_charge_product
+    - n_electrons
+    - n_muons
+    - n_btag_quantile_ge1
+    - n_btag_quantile_ge3
+    - n_btag_quantile_ge5
+    - m_jj_12
+    - dr_jj_12
+    - deta_jj_12
+    - dphi_jj_12
+    - m_ll_12
+    - dr_ll_12
+    - dphi_ll_12
+    - m_j1l1
+    - m_j1l2
+    - m_j2l1
+    - m_j2l2
+    - dr_j1l1
+    - dr_j1l2
+    - dr_j2l1
+    - dr_j2l2
+    - m_jets
+    - m_leps
+    - m_visible
+  training_selection: "jet_n >= 6 and lep_n >= 2"
   evaluation_selections:
-    baseline_2j: "nJets_NOSYS >= 2"
-    vbf_like: "nJets_NOSYS >= 2 and mjj_GeV_NOSYS > 400 and nBJets_90_NOSYS == 0"
+    baseline: "jet_n >= 6 and lep_n >= 2"
+    high_btag: "jet_n >= 6 and lep_n >= 2 and n_bjet_wp77 >= 6"
+    high_st: "jet_n >= 6 and lep_n >= 2 and st > 800"
   metadata:
     skip_unknown_files: false
     filename_patterns:
-      mc: "^(?P<process>.+?)_(?P<dsid>\\d+)_(?P<campaign>mc\\w+)_(?P<simulation>[^.]+)\\.root$"
-      data: "^(?P<process>Data)_(?P<data_stream>\\d+)_(?P<campaign>\\d{4})_data\\.root$"
+      mc: "^(?P<process>tttt|ttW|ttZ|ttH|ttbar)_ssml_events\\.root$"
     sample_map_by_process: {}
     sample_map_by_dsid: {}
     sample_rules:
-      - sample: ggF_HWW
+      - sample: tttt
         match:
-          process: HWW_ggf
-      - sample: VBF_HWW
+          process: tttt
+      - sample: ttW
         match:
-          process: HWW_vbf
-      - sample: top
+          process: ttW
+      - sample: ttZ
         match:
-          process:
-            - Ttbar
-            - Wt
-      - sample: diboson
+          process: ttZ
+      - sample: ttH
         match:
-          process:
-            - Diboson_QCD
-            - VGammajets
-      - sample: Zjets
+          process: ttH
+      - sample: ttbar
         match:
-          process:
-            - Zjets
-            - Ztautau
-      - sample: Wjets
-        match:
-          process: Wjets
+          process: ttbar
     class_definitions:
       default:
-        ggF:
-          - ggF_HWW
-        VBF:
-          - VBF_HWW
-        Bkg:
-          - top
-          - diboson
-          - Zjets
-          - Wjets
-      fine_bkg:
-        ggF:
-          - ggF_HWW
-        VBF:
-          - VBF_HWW
-        top:
-          - top
-        diboson:
-          - diboson
-        Zjets_Wjets:
-          - Zjets
-          - Wjets
+        tttt:
+          - tttt
+        background:
+          - ttW
+          - ttZ
+          - ttH
+          - ttbar
+      process:
+        tttt:
+          - tttt
+        ttW:
+          - ttW
+        ttZ:
+          - ttZ
+        ttH:
+          - ttH
+        ttbar:
+          - ttbar
     active_class_definition: default
 
 weights:
-  branch: weight_total_NOSYS
+  branch: weight
   mode: zero_negative
   evaluation:
     global_multiplier: 1.0
@@ -113,7 +131,7 @@ weights:
     global_multiplier: 1.0
     sample_multipliers: {}
     class_multipliers: {}
-    class_balance_mode: equal  # none | equal | effective
+    class_balance_mode: equal
 
 split:
   train_fraction: 0.7
@@ -123,7 +141,7 @@ split:
 
 preprocessing:
   replace_infinite_with_nan: true
-  missing_value_strategy: drop
+  missing_value_strategy: impute_median
   impute_strategy: median
 
 model:
@@ -132,9 +150,9 @@ model:
   early_stopping_rounds: 25
   fit_verbose: 10
   params:
-    n_estimators: 200
-    learning_rate: 0.1
-    max_depth: 6
+    n_estimators: 400
+    learning_rate: 0.05
+    max_depth: 4
     min_child_weight: 1.0
     subsample: 0.8
     colsample_bytree: 0.8

@@ -21,14 +21,14 @@ from src.train.trainer import (
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description="HWW classification workflow")
+    parser = argparse.ArgumentParser(description="4-top same-sign multilepton classification workflow")
     subparsers = parser.add_subparsers(dest="command", required=True)
 
     def add_config_argument(subparser: argparse.ArgumentParser) -> None:
         subparser.add_argument(
             "--config",
-            default="config.yaml",
-            help="Path to the repository config YAML. Defaults to config.yaml.",
+            default="config_xgb.yaml",
+            help="Path to the repository config YAML. Defaults to config_xgb.yaml.",
         )
 
     make_dataset_parser = subparsers.add_parser("make-dataset", help="Build dataset summaries only.")
